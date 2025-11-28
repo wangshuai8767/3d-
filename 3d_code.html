@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 粒子系统 - 单/双手混合控制</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        canvas { display: block; }
+        
+        /* 摄像头预览 */
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            width: 160px;
+            height: 120px;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            z-index: 10;
+            transform: scaleX(-1);
+            background: #000;
+        }
+        #input-video { width: 100%; height: 100%; object-fit: cover; }
+
+        /* UI 面板 */
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 280px;
+            background: rgba(20, 20, 30, 0.75);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            padding: 24px;
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: white;
+            z-index: 100;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+        }
+
+        h2 { margin: 0 0 20px 0; font-size: 18px; font-weight: 600; color: #fff; display: flex; justify-content: space-between; align-items: center;}
+        
+        .control-group { margin-bottom: 20px; }
+        label { display: block; font-size: 12px; color: #888; margin-bottom: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
+
+        /* 形状按钮 */
+        .shape-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        button.shape-btn {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            color: #ccc;
+            padding: 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-size: 13px;
+            display: flex; align-items: center; justify-content: center; gap: 6px;
+        }
+        button.shape-btn:hover { background: rgba(255, 255, 255, 0.15); }
+        button.shape-btn.active { background: #4a9eff; color: white; border-color: #4a9eff; box-shadow: 0 4px 15px rgba(74, 158, 255, 0.3); }
+
+        /* 颜色输入 */
+        .color-wrapper {
+            position: relative;
+            height: 40px;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        input[type="color"] {
+            width: 110%; height: 110%;
+            position: absolute; top: -5%; left: -5%;
+            border: none; cursor: pointer; background: transparent;
+        }
+
+        /* 状态指示条 */
+        #status-bar {
+            background: rgba(0,0,0,0.3);
+            border-radius: 8px;
+            padding: 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .status-icon {
+            width: 10px; height: 10px; background: #444; border-radius: 50%;
+            transition: all 0.3s;
+        }
+        .status-icon.active { background: #00ff88; box-shadow: 0 0 10px #00ff88; }
+        #status-text { font-size: 12px; color: #aaa; line-height: 1.4; }
+        .mode-tag { color: #4a9eff; font-weight: bold; }
+
+        /* Loading */
+        #loader {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; z-index: 200; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; color: white;
+            transition: opacity 0.5s; pointer-events: none;
+        }
+        .spinner {
+            width: 40px; height: 40px; border: 3px solid rgba(255,255,255,0.1);
+            border-top: 3px solid #4a9eff; border-radius: 50%;
+            animation: spin 1s linear infinite; margin-bottom: 20px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* 全屏按钮 */
+        .fullscreen-btn {
+            position: absolute; bottom: 20px; right: 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border: none; color: white;
+            width: 40px; height: 40px; border-radius: 50%;
+            cursor: pointer; z-index: 100;
+            display: flex; align-items: center; justify-content: center;
+            transition: background 0.2s;
+        }
+        .fullscreen-btn:hover { background: rgba(255,255,255,0.25); }
+    </style>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <div>启动视觉引擎...</div>
+        <div style="font-size:12px; color:#666; margin-top:5px;">请允许摄像头权限</div>
+    </div>
+
+    <div id="video-container">
+        <video id="input-video"></video>
+    </div>
+
+    <div id="ui-panel">
+        <h2>交互粒子系统</h2>
+        
+        <div class="control-group">
+            <label>展示模型</label>
+            <div class="shape-grid">
+                <button class="shape-btn active" onclick="setShape('heart')">❤ 爱心</button>
+                <button class="shape-btn" onclick="setShape('flower')">🌸 花朵</button>
+                <button class="shape-btn" onclick="setShape('saturn')">🪐 土星</button>
+                <button class="shape-btn" onclick="setShape('buddha')">🧘 佛像</button>
+                <button class="shape-btn" onclick="setShape('fireworks')">🎆 烟花</button>
+                <button class="shape-btn" onclick="setShape('sphere')">🔮 球体</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>粒子颜色</label>
+            <div class="color-wrapper">
+                <input type="color" id="colorPicker" value="#4a9eff">
+            </div>
+        </div>
+
+        <div id="status-bar">
+            <div class="status-icon" id="hand-dot"></div>
+            <div id="status-text">正在寻找手势...<br>请在摄像头前举起手</div>
+        </div>
+    </div>
+
+    <button class="fullscreen-btn" onclick="toggleFullScreen()">⛶</button>
+
+    <script>
+        // --- 1. Three.js 初始化 ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x050505, 0.002);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 30;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        // --- 2. 粒子系统 ---
+        const particleCount = 18000;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const targetPositions = new Float32Array(particleCount * 3);
+        
+        // 初始化位置
+        for (let i = 0; i < particleCount * 3; i++) {
+            positions[i] = (Math.random() - 0.5) * 100;
+            targetPositions[i] = positions[i];
+        }
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        
+        const material = new THREE.PointsMaterial({
+            color: 0x4a9eff,
+            size: 0.2,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        // --- 3. 形状生成逻辑 ---
+        function getPointOnSphere(r = 10) {
+            const u = Math.random(); const v = Math.random();
+            const theta = 2 * Math.PI * u; const phi = Math.acos(2 * v - 1);
+            return { x: r * Math.sin(phi) * Math.cos(theta), y: r * Math.sin(phi) * Math.sin(theta), z: r * Math.cos(phi) };
+        }
+
+        function calculateShapes(type) {
+            const tempPositions = [];
+            for (let i = 0; i < particleCount; i++) {
+                let x, y, z;
+                if (type === 'heart') {
+                    const t = Math.random() * Math.PI * 2;
+                    const r = Math.random(); 
+                    const scale = 1.3;
+                    x = 16 * Math.pow(Math.sin(t), 3);
+                    y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                    z = (Math.random() - 0.5) * 6;
+                    x *= (0.5 + r*0.5) * scale; y *= (0.5 + r*0.5) * scale; z *= scale;
+                } else if (type === 'flower') {
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.random() * Math.PI;
+                    const r = 10 * Math.sin(3 * theta) * Math.sin(phi) + 5;
+                    x = r * Math.sin(phi) * Math.cos(theta);
+                    y = r * Math.sin(phi) * Math.sin(theta);
+                    z = r * Math.cos(phi) * 0.5;
+                } else if (type === 'saturn') {
+                    if (Math.random() > 0.6) { // Ring
+                        const angle = Math.random() * Math.PI * 2;
+                        const dist = 14 + Math.random() * 6;
+                        x = Math.cos(angle) * dist; z = Math.sin(angle) * dist; y = (Math.random()-0.5);
+                    } else { // Body
+                        const p = getPointOnSphere(8); x = p.x; y = p.y; z = p.z;
+                    }
+                    const tilt = 0.4;
+                    const yNew = y * Math.cos(tilt) - z * Math.sin(tilt);
+                    const zNew = y * Math.sin(tilt) + z * Math.cos(tilt);
+                    y = yNew; z = zNew;
+                } else if (type === 'buddha') {
+                     // 简易打坐意象
+                    const section = Math.random();
+                    if (section < 0.15) { // Head
+                        const p = getPointOnSphere(2.5); x = p.x; y = p.y + 6; z = p.z;
+                    } else if (section < 0.6) { // Body
+                        const angle = Math.random() * Math.PI * 2;
+                        const h = (Math.random() - 0.5) * 8;
+                        const r = 4 * (1 - (h+4)/12) + Math.random();
+                        x = r * Math.cos(angle); y = h + 1; z = r * Math.sin(angle);
+                    } else { // Legs
+                        const angle = Math.random() * Math.PI * 2;
+                        const r = 7 * Math.sqrt(Math.random());
+                        x = r * Math.cos(angle); y = -4 + Math.random(); z = r * Math.sin(angle) * 0.7;
+                    }
+                } else if (type === 'fireworks') {
+                    const p = getPointOnSphere(5 + Math.random() * 18);
+                    x = p.x; y = p.y; z = p.z;
+                } else {
+                    const p = getPointOnSphere(10); x = p.x; y = p.y; z = p.z;
+                }
+                tempPositions.push(x, y, z);
+            }
+            for(let i=0; i<particleCount*3; i++) targetPositions[i] = tempPositions[i];
+        }
+
+        calculateShapes('heart');
+
+        // --- 4. 交互状态 ---
+        let currentScale = 1.0;
+        let targetScale = 1.0;
+        let isHandDetected = false;
+        
+        window.setShape = (name) => {
+            calculateShapes(name);
+            document.querySelectorAll('.shape-btn').forEach(b => b.classList.remove('active'));
+            event.currentTarget.classList.add('active');
+        };
+        
+        document.getElementById('colorPicker').addEventListener('input', (e) => {
+            material.color.set(e.target.value);
+        });
+        
+        window.toggleFullScreen = () => {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+            else document.exitFullscreen();
+        };
+
+        // --- 5. MediaPipe 手势识别 (单/双手逻辑) ---
+        const videoElement = document.getElementById('input-video');
+        const statusDot = document.getElementById('hand-dot');
+        const statusText = document.getElementById('status-text');
+
+        function onResults(results) {
+            document.getElementById('loader').style.opacity = 0;
+            
+            const landmarks = results.multiHandLandmarks;
+            
+            if (landmarks && landmarks.length > 0) {
+                isHandDetected = true;
+                statusDot.classList.add('active');
+
+                // === 双手模式 ===
+                if (landmarks.length === 2) {
+                    const h1 = landmarks[0][9]; // 中指根
+                    const h2 = landmarks[1][9];
+                    // 计算双手距离
+                    const dist = Math.sqrt(Math.pow(h1.x - h2.x, 2) + Math.pow(h1.y - h2.y, 2));
+                    
+                    // 映射: 0.1(靠近) -> 0.8(拉开)  => Scale 0.3 -> 3.0
+                    let val = (dist - 0.1) * 4.0;
+                    targetScale = Math.max(0.3, Math.min(val + 0.5, 3.5));
+
+                    statusText.innerHTML = "<span class='mode-tag'>双手模式</span><br>拉开距离扩散，靠近收缩";
+                } 
+                // === 单手模式 ===
+                else if (landmarks.length === 1) {
+                    const hand = landmarks[0];
+                    const thumbTip = hand[4];  // 拇指尖
+                    const indexTip = hand[8];  // 食指尖
+                    
+                    // 计算捏合距离
+                    const pinchDist = Math.sqrt(Math.pow(thumbTip.x - indexTip.x, 2) + Math.pow(thumbTip.y - indexTip.y, 2));
+                    
+                    // 映射: 0.02(捏合) -> 0.15(张开) => Scale 0.2 -> 2.5
+                    // 灵敏度因子
+                    let val = (pinchDist - 0.02) * 15; 
+                    targetScale = Math.max(0.2, Math.min(val, 2.8));
+
+                    statusText.innerHTML = "<span class='mode-tag'>单手模式</span><br>捏合手指缩小，张开手放大";
+                }
+
+            } else {
+                isHandDetected = false;
+                statusDot.classList.remove('active');
+                statusText.innerHTML = "等待手势...<br>请举起单手或双手";
+                targetScale = 1.0; // 归位
+            }
+        }
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => await hands.send({image: videoElement}),
+            width: 320, height: 240
+        });
+        cameraUtils.start();
+
+        // --- 6. 渲染循环 ---
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // 缓动动画
+            currentScale += (targetScale - currentScale) * 0.08;
+
+            const posArr = geometry.attributes.position.array;
+            const time = Date.now() * 0.001;
+
+            for (let i = 0; i < particleCount; i++) {
+                const ix = i * 3;
+                const tx = targetPositions[ix];
+                const ty = targetPositions[ix + 1];
+                const tz = targetPositions[ix + 2];
+
+                // 呼吸/漂浮噪音
+                const noise = Math.sin(time + i * 0.1) * 0.08;
+                
+                // 目标位置计算：基础形状 * 缩放 + 噪音
+                const dx = tx * currentScale + noise;
+                const dy = ty * currentScale + noise;
+                const dz = tz * currentScale + noise;
+
+                // 粒子移动
+                posArr[ix] += (dx - posArr[ix]) * 0.1;
+                posArr[ix+1] += (dy - posArr[ix+1]) * 0.1;
+                posArr[ix+2] += (dz - posArr[ix+2]) * 0.1;
+            }
+            
+            geometry.attributes.position.needsUpdate = true;
+            
+            // 自转
+            particles.rotation.y += 0.002;
+            if(isHandDetected) particles.rotation.y -= 0.001; // 交互时变慢
+
+            renderer.render(scene, camera);
+        }
+        
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
